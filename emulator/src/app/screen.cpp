@@ -3,6 +3,8 @@
 // Split out of main.cpp at M10 phase 4.
 #include "app.h"
 
+#include <algorithm>
+
 #ifdef _WIN32
 // After app.h, and with both guards: <windows.h> otherwise drags in winsock
 // and a min/max macro pair that breaks std::min in this very file.
@@ -100,7 +102,12 @@ void update_screen_texture(AppState& app, SDL_Renderer* renderer) {
         if (app.screen_tex) SDL_SetTextureScaleMode(app.screen_tex, SDL_SCALEMODE_NEAREST);
     }
 
-    app.machine.vdp.render(app.framebuffer.data());
+    // The last frame the raster drew, as a television shows it, not VRAM as it
+    // is at this moment: the host's frames do not line up with the emulated
+    // ones, and a render here caught software halfway through its VRAM updates
+    // (Speed Run's road, torn between two of its frames).
+    const std::uint32_t* frame = app.machine.presented();
+    std::copy(frame, frame + app.framebuffer.size(), app.framebuffer.begin());
     if (app.screen_tex) {
         SDL_UpdateTexture(app.screen_tex, nullptr, app.framebuffer.data(),
                           ein::Tms9129::kWidth * static_cast<int>(sizeof(std::uint32_t)));

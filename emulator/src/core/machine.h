@@ -72,7 +72,9 @@ public:
     // Advances every device by n T-states.
     void tick(int n) {
         tstates += static_cast<std::uint64_t>(n);
+        const int line = vdp.line();
         vdp.tick(n);
+        if (vdp.line() != line) raster_lines(line);
         ctc.tick(n);
         fdc.tick(n);
         psg.tick(n);
@@ -131,6 +133,17 @@ public:
     static constexpr std::uint32_t kStateVersion = 1;
     std::vector<std::uint8_t> save_state() const;
     bool load_state(const std::vector<std::uint8_t>& data);
+
+    // ---------------------------------------------------------------- picture
+    // The last complete frame as the raster drew it, Tms9129::kWidth *
+    // kHeight pixels: each line rendered from VRAM as the raster finished
+    // it, the frame handed over when line 191 is done. This is what a
+    // television shows. vdp.render() at the frontend's own moments instead
+    // catches software halfway through its VRAM updates, which the screen
+    // never shows while they keep out of the raster's way (and does show,
+    // torn, when they do not). Not part of a save state: the next frame
+    // draws it afresh.
+    const std::uint32_t* presented() const { return presented_.data(); }
 
     Z80 cpu;
     Tms9129 vdp;
@@ -209,6 +222,13 @@ public:
 private:
     void note_stray_write(std::uint16_t addr, std::uint8_t value);
     void tick_peripherals(int n);
+    // The raster has left line `from` (and any after it, up to vdp.line()):
+    // the active ones drawn into raster_, the frame handed over after 191.
+    void raster_lines(int from);
+    std::vector<std::uint32_t> raster_ =
+        std::vector<std::uint32_t>(Tms9129::kWidth * Tms9129::kHeight, 0xff000000);
+    std::vector<std::uint32_t> presented_ =
+        std::vector<std::uint32_t>(Tms9129::kWidth * Tms9129::kHeight, 0xff000000);
     void note_bp(std::uint16_t addr, std::uint8_t kind, bool port) const;
 
     std::array<std::uint8_t, kRamSize> bp_mem_{};

@@ -256,68 +256,64 @@ Tms9129::Mode Tms9129::mode() const {
 }
 
 void Tms9129::render(std::uint32_t* out) const {
+    for (int y = 0; y < kHeight; ++y) render_line(y, out + y * kWidth);
+}
+
+void Tms9129::render_line(int y, std::uint32_t* out) const {
     const std::uint32_t backdrop = kPalette[reg_[7] & 0x0f];
-    for (int i = 0; i < kWidth * kHeight; ++i) out[i] = backdrop;
+    for (int x = 0; x < kWidth; ++x) out[x] = backdrop;
     if (!display_enabled()) return;
 
     switch (mode()) {
-        case kText: render_text(out); return;
-        case kGraphics1: render_graphics1(out); break;
-        case kGraphics2: render_graphics2(out); break;
-        case kMultiColour: render_multicolour(out); break;
+        case kText: render_text(y, out); return;
+        case kGraphics1: render_graphics1(y, out); break;
+        case kGraphics2: render_graphics2(y, out); break;
+        case kMultiColour: render_multicolour(y, out); break;
         default: return;
     }
     // Text mode has no sprites.
-    render_sprites(out);
+    render_sprites(y, out);
 }
 
 // 40 columns of 6x8 characters. Two colours from R7; the 240 active pixels sit
 // inside a backdrop border.
-void Tms9129::render_text(std::uint32_t* out) const {
+void Tms9129::render_text(int y, std::uint32_t* out) const {
     const std::uint32_t fg = kPalette[(reg_[7] >> 4) & 0x0f];
     const std::uint32_t bg = kPalette[reg_[7] & 0x0f];
     const std::uint16_t name = name_base();
     const std::uint16_t pat = pattern_base();
+    const int row = y >> 3;
 
-    for (int row = 0; row < 24; ++row) {
-        for (int col = 0; col < 40; ++col) {
-            const std::uint8_t ch = vram_[(name + row * 40 + col) & (kVramSize - 1)];
-            for (int y = 0; y < 8; ++y) {
-                const std::uint8_t bits = vram_[(pat + ch * 8 + y) & (kVramSize - 1)];
-                std::uint32_t* line = out + (row * 8 + y) * kWidth + 8 + col * 6;
-                for (int x = 0; x < 6; ++x) {
-                    line[x] = (bits & (0x80 >> x)) ? fg : bg;
-                }
-            }
-        }
+    for (int col = 0; col < 40; ++col) {
+        const std::uint8_t ch = vram_[(name + row * 40 + col) & (kVramSize - 1)];
+        const std::uint8_t bits = vram_[(pat + ch * 8 + (y & 7)) & (kVramSize - 1)];
+        std::uint32_t* px = out + 8 + col * 6;
+        for (int x = 0; x < 6; ++x) px[x] = (bits & (0x80 >> x)) ? fg : bg;
     }
 }
 
 // 32 columns of 8x8 characters, one foreground/background pair per group of 8
 // consecutive patterns.
-void Tms9129::render_graphics1(std::uint32_t* out) const {
+void Tms9129::render_graphics1(int y, std::uint32_t* out) const {
     const std::uint16_t name = name_base();
     const std::uint16_t pat = pattern_base();
     const std::uint16_t col = colour_base();
     const std::uint32_t backdrop = kPalette[reg_[7] & 0x0f];
+    const int row = y >> 3;
 
-    for (int row = 0; row < 24; ++row) {
-        for (int c = 0; c < 32; ++c) {
-            const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
-            const std::uint8_t colour = vram_[(col + (ch >> 3)) & (kVramSize - 1)];
-            const std::uint32_t fg = (colour >> 4) ? kPalette[colour >> 4] : backdrop;
-            const std::uint32_t bg = (colour & 0x0f) ? kPalette[colour & 0x0f] : backdrop;
-            for (int y = 0; y < 8; ++y) {
-                const std::uint8_t bits = vram_[(pat + ch * 8 + y) & (kVramSize - 1)];
-                std::uint32_t* line = out + (row * 8 + y) * kWidth + c * 8;
-                for (int x = 0; x < 8; ++x) line[x] = (bits & (0x80 >> x)) ? fg : bg;
-            }
-        }
+    for (int c = 0; c < 32; ++c) {
+        const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
+        const std::uint8_t colour = vram_[(col + (ch >> 3)) & (kVramSize - 1)];
+        const std::uint32_t fg = (colour >> 4) ? kPalette[colour >> 4] : backdrop;
+        const std::uint32_t bg = (colour & 0x0f) ? kPalette[colour & 0x0f] : backdrop;
+        const std::uint8_t bits = vram_[(pat + ch * 8 + (y & 7)) & (kVramSize - 1)];
+        std::uint32_t* px = out + c * 8;
+        for (int x = 0; x < 8; ++x) px[x] = (bits & (0x80 >> x)) ? fg : bg;
     }
 }
 
 // Three independent 256x64 banks, each with its own pattern and colour data.
-void Tms9129::render_graphics2(std::uint32_t* out) const {
+void Tms9129::render_graphics2(int y, std::uint32_t* out) const {
     const std::uint16_t name = name_base();
     // In Graphics II only the top bits of R4/R3 select the bank base.
     const std::uint16_t pat = std::uint16_t(reg_[4] & 0x04 ? 0x2000 : 0x0000);
@@ -325,68 +321,59 @@ void Tms9129::render_graphics2(std::uint32_t* out) const {
     const std::uint16_t pat_mask = std::uint16_t(((reg_[4] & 0x03) << 11) | 0x07ff);
     const std::uint16_t col_mask = std::uint16_t(((reg_[3] & 0x7f) << 6) | 0x003f);
     const std::uint32_t backdrop = kPalette[reg_[7] & 0x0f];
+    const int row = y >> 3;
+    const int bank = (row / 8) * 0x800;
 
-    for (int row = 0; row < 24; ++row) {
-        const int bank = (row / 8) * 0x800;
-        for (int c = 0; c < 32; ++c) {
-            const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
-            for (int y = 0; y < 8; ++y) {
-                const int offset = bank + ch * 8 + y;
-                const std::uint8_t bits = vram_[(pat + (offset & pat_mask)) & (kVramSize - 1)];
-                const std::uint8_t colour = vram_[(col + (offset & col_mask)) & (kVramSize - 1)];
-                const std::uint32_t fg = (colour >> 4) ? kPalette[colour >> 4] : backdrop;
-                const std::uint32_t bg = (colour & 0x0f) ? kPalette[colour & 0x0f] : backdrop;
-                std::uint32_t* line = out + (row * 8 + y) * kWidth + c * 8;
-                for (int x = 0; x < 8; ++x) line[x] = (bits & (0x80 >> x)) ? fg : bg;
-            }
-        }
+    for (int c = 0; c < 32; ++c) {
+        const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
+        const int offset = bank + ch * 8 + (y & 7);
+        const std::uint8_t bits = vram_[(pat + (offset & pat_mask)) & (kVramSize - 1)];
+        const std::uint8_t colour = vram_[(col + (offset & col_mask)) & (kVramSize - 1)];
+        const std::uint32_t fg = (colour >> 4) ? kPalette[colour >> 4] : backdrop;
+        const std::uint32_t bg = (colour & 0x0f) ? kPalette[colour & 0x0f] : backdrop;
+        std::uint32_t* px = out + c * 8;
+        for (int x = 0; x < 8; ++x) px[x] = (bits & (0x80 >> x)) ? fg : bg;
     }
 }
 
 // 64x48 blocks of 4x4 pixels.
-void Tms9129::render_multicolour(std::uint32_t* out) const {
+void Tms9129::render_multicolour(int y, std::uint32_t* out) const {
     const std::uint16_t name = name_base();
     const std::uint16_t pat = pattern_base();
     const std::uint32_t backdrop = kPalette[reg_[7] & 0x0f];
+    const int row = y >> 3;
+    const int seg = (row & 3) * 2 + ((y & 7) >> 2);
 
-    for (int row = 0; row < 24; ++row) {
-        for (int c = 0; c < 32; ++c) {
-            const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
-            for (int y = 0; y < 8; ++y) {
-                const int seg = (row & 3) * 2 + (y >> 2);
-                const std::uint8_t byte = vram_[(pat + ch * 8 + seg) & (kVramSize - 1)];
-                const std::uint8_t left = std::uint8_t(byte >> 4);
-                const std::uint8_t right = std::uint8_t(byte & 0x0f);
-                std::uint32_t* line = out + (row * 8 + y) * kWidth + c * 8;
-                for (int x = 0; x < 4; ++x) line[x] = left ? kPalette[left] : backdrop;
-                for (int x = 4; x < 8; ++x) line[x] = right ? kPalette[right] : backdrop;
-            }
-        }
+    for (int c = 0; c < 32; ++c) {
+        const std::uint8_t ch = vram_[(name + row * 32 + c) & (kVramSize - 1)];
+        const std::uint8_t byte = vram_[(pat + ch * 8 + seg) & (kVramSize - 1)];
+        const std::uint8_t left = std::uint8_t(byte >> 4);
+        const std::uint8_t right = std::uint8_t(byte & 0x0f);
+        std::uint32_t* px = out + c * 8;
+        for (int x = 0; x < 4; ++x) px[x] = left ? kPalette[left] : backdrop;
+        for (int x = 4; x < 8; ++x) px[x] = right ? kPalette[right] : backdrop;
     }
 }
 
 // 32 sprites, highest priority first; 8x8 or 16x16, optionally magnified.
-void Tms9129::render_sprites(std::uint32_t* out) const {
+void Tms9129::render_sprites(int y, std::uint32_t* out) const {
     const std::uint16_t attr = sprite_attr_base();
+    int idx[kMaxSpritesPerLine];
+    int fifth = -1, last = 0;
+    const int n = line_sprites(y, idx, fifth, last);
+    // Draw back to front so the lowest-numbered sprite ends up on top.
+    for (int i = n - 1; i >= 0; --i) {
+        const std::uint16_t a = std::uint16_t((attr + idx[i] * 4) & (kVramSize - 1));
+        const int ci = vram_[std::uint16_t(a + 3)] & 0x0f;
+        if (ci == 0) continue;  // transparent: still collides, but not drawn
 
-    for (int line = 0; line < kHeight; ++line) {
-        int idx[kMaxSpritesPerLine];
-        int fifth = -1, last = 0;
-        const int n = line_sprites(line, idx, fifth, last);
-        // Draw back to front so the lowest-numbered sprite ends up on top.
-        for (int i = n - 1; i >= 0; --i) {
-            const std::uint16_t a = std::uint16_t((attr + idx[i] * 4) & (kVramSize - 1));
-            const int ci = vram_[std::uint16_t(a + 3)] & 0x0f;
-            if (ci == 0) continue;  // transparent: still collides, but not drawn
-
-            int x0 = 0, width = 0;
-            const std::uint32_t bits = sprite_row(idx[i], line, x0, width);
-            for (int c = 0; c < width; ++c) {
-                if (!(bits & (1u << c))) continue;
-                const int px = x0 + c;
-                if (px < 0 || px >= kWidth) continue;
-                out[line * kWidth + px] = kPalette[ci];
-            }
+        int x0 = 0, width = 0;
+        const std::uint32_t bits = sprite_row(idx[i], y, x0, width);
+        for (int c = 0; c < width; ++c) {
+            if (!(bits & (1u << c))) continue;
+            const int px = x0 + c;
+            if (px < 0 || px >= kWidth) continue;
+            out[px] = kPalette[ci];
         }
     }
 }

@@ -94,8 +94,12 @@ public:
     std::uint64_t reg_writes() const { return reg_writes_; }
     std::uint64_t vram_writes() const { return vram_writes_; }
 
-    // Renders the active display as 0xAARRGGBB, kWidth * kHeight pixels.
+    // Renders the active display as 0xAARRGGBB, kWidth * kHeight pixels, all
+    // of it from VRAM as it is now.
     void render(std::uint32_t* out) const;
+    // One line of it (0-191), kWidth pixels. Machine draws each line with
+    // this as the raster finishes it (Machine::presented).
+    void render_line(int y, std::uint32_t* out) const;
 
     static std::uint32_t palette(int index);
 
@@ -123,11 +127,13 @@ private:
 
     void bump_addr() { addr_ = std::uint16_t((addr_ + 1) & (kVramSize - 1)); }
 
-    void render_text(std::uint32_t* out) const;
-    void render_graphics1(std::uint32_t* out) const;
-    void render_graphics2(std::uint32_t* out) const;
-    void render_multicolour(std::uint32_t* out) const;
-    void render_sprites(std::uint32_t* out) const;
+    // One line each: y = 0-191, out = that line's kWidth pixels (filled with
+    // the backdrop first, by render_line).
+    void render_text(int y, std::uint32_t* out) const;
+    void render_graphics1(int y, std::uint32_t* out) const;
+    void render_graphics2(int y, std::uint32_t* out) const;
+    void render_multicolour(int y, std::uint32_t* out) const;
+    void render_sprites(int y, std::uint32_t* out) const;
 
     // Sprites visible on a line, in sprite order. Returns how many were found
     // for display (at most four); fifth is the number of the first one over

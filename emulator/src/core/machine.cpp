@@ -264,6 +264,14 @@ void Machine::on_reti() {
     if (pio.int_in_service()) pio.reti();
 }
 
+void Machine::raster_lines(int from) {
+    for (int line = from; line != vdp.line(); line = (line + 1) % Tms9129::kLinesPerFrame) {
+        if (line >= Tms9129::kActiveLines) continue;
+        vdp.render_line(line, raster_.data() + line * Tms9129::kWidth);
+        if (line == Tms9129::kActiveLines - 1) raster_.swap(presented_);
+    }
+}
+
 void Machine::tick_peripherals(int n) {
     // CTC channels 0 and 1 are the 8251's transmit and receive clocks; BAUD
     // (Mos12.zsm:636) programmes them from the table at Mos12.zsm:686, so the
